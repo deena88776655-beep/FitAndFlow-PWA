@@ -34,7 +34,7 @@ A regular PWA cannot access HealthKit directly, provide an Apple Watch companion
 
 ## GitHub Pages preparation
 
-The Vite build uses relative asset URLs and the workflow at `.github/workflows/deploy.yml` publishes the `dist/` folder on the `main` branch. The manifest and service worker use relative paths for repository subpaths. A separate sanitized repository is prepared for the public beta; publication is pending selection of the owner’s GitHub account and repository setup. GitHub Pages on GitHub Free requires a public repository.
+The public beta repository is `https://github.com/deena88776655-beep/FitAndFlow-PWA`. The Vite build uses relative asset URLs, and the workflow at `.github/workflows/deploy.yml` publishes the `dist/` folder on every push to `main`. The manifest and service worker use relative paths for repository subpaths. In GitHub repository Settings, set Pages to build and deploy with GitHub Actions; GitHub Pages on GitHub Free requires a public repository.
 
 ## Build
 
