@@ -6,9 +6,10 @@ import { palettes } from './theme/themes';
 import type { ActivityId, AppTab, CompletedSession, CustomWorkout, EquipmentId, GoalId, MovementPreferences, PersistedAppState, ThemeMode, WorkoutCategory, WorkoutId } from './types';
 
 const logoUrl = `${import.meta.env.BASE_URL}assets/fit-flow-ribbon.png`;
+const APP_VERSION = '1.1.0';
 const goalColors: Record<GoalId, string> = { strength: 'var(--primary)', flexibility: 'var(--lilac)', energy: 'var(--mint)', wellness: 'var(--blush)' };
 
-type IconName = 'home' | 'explore' | 'planner' | 'progress' | 'profile' | 'back' | 'next' | 'check' | 'strength' | 'flexibility' | 'energy' | 'wellness' | 'pilates' | 'yoga' | 'walking' | 'mobility' | 'dance' | 'relaxation' | 'clock' | 'plus' | 'minus' | 'close' | 'calendar' | 'steps' | 'water' | 'mood' | 'sleep' | 'garden';
+type IconName = 'home' | 'explore' | 'planner' | 'progress' | 'profile' | 'back' | 'next' | 'check' | 'strength' | 'flexibility' | 'energy' | 'wellness' | 'pilates' | 'yoga' | 'walking' | 'mobility' | 'dance' | 'relaxation' | 'clock' | 'plus' | 'minus' | 'close' | 'calendar' | 'steps' | 'water' | 'mood' | 'sleep' | 'garden' | 'nutrition';
 
 function Icon({ name, size = 21 }: { name: IconName; size?: number }) {
   const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -41,6 +42,7 @@ function Icon({ name, size = 21 }: { name: IconName; size?: number }) {
     mood: <><circle cx="12" cy="12" r="9" {...common}/><path d="M8 14s1.3 2 4 2 4-2 4-2M9 9h.01M15 9h.01" {...common}/></>,
     sleep: <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" {...common}/>,
     garden: <><path d="M12 21v-9m0 3C6 15 4 11 4 7c5 0 8 2 8 8Zm0-3c0-5 3-8 8-8 0 5-2 8-8 8Z" {...common}/></>,
+    nutrition: <><path d="M12 21c-4.6-2.7-7-6.8-7-11a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 4.2-2.4 8.3-7 11Z" {...common}/><path d="M12 7c.4-2.2 1.8-3.7 4-4" {...common}/></>,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24">{shapes[name]}</svg>;
 }
@@ -134,6 +136,8 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const [notice, setNotice] = useState('');
+  const [availableUpdate, setAvailableUpdate] = useState<{ registration: ServiceWorkerRegistration; version: string } | null>(null);
+  const reloadAfterUpdate = useRef(false);
   const [stepInput, setStepInput] = useState('');
   const [waterInput, setWaterInput] = useState(() => makeInitialState().waterUnit === 'cup' ? '1' : '250');
   const language = data.language;
@@ -164,6 +168,57 @@ export function App() {
   }
 
   useEffect(() => { saveAppState(data); }, [data]);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
+    let disposed = false;
+    let registration: ServiceWorkerRegistration | null = null;
+    const announceWaitingWorker = (current: ServiceWorkerRegistration) => {
+      const worker = current.waiting;
+      if (!worker || !navigator.serviceWorker.controller) return;
+      worker.postMessage({ type: 'GET_UPDATE_INFO' });
+    };
+    const handleWorkerMessage = (event: MessageEvent<{ type?: string; version?: string }>) => {
+      if (event.data?.type !== 'UPDATE_INFO' || !registration || !event.data.version) return;
+      let deferredVersion = null;
+      try { deferredVersion = localStorage.getItem('fitflow-update-deferred-version'); } catch { /* Update notices still work when local storage is unavailable. */ }
+      if (deferredVersion !== event.data.version) setAvailableUpdate({ registration, version: event.data.version });
+    };
+    const handleControllerChange = () => {
+      if (!reloadAfterUpdate.current) return;
+      reloadAfterUpdate.current = false;
+      window.location.reload();
+    };
+    const checkForUpdates = () => {
+      if (document.visibilityState === 'visible') void registration?.update().catch(() => undefined);
+    };
+    navigator.serviceWorker.addEventListener('message', handleWorkerMessage);
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+    const onVisible = () => checkForUpdates();
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    const periodicCheck = window.setInterval(checkForUpdates, 30 * 60 * 1000);
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((current) => {
+      if (disposed) return;
+      registration = current;
+      announceWaitingWorker(current);
+      current.addEventListener('updatefound', () => {
+        const installing = current.installing;
+        installing?.addEventListener('statechange', () => {
+          if (installing.state === 'installed') announceWaitingWorker(current);
+        });
+      });
+      checkForUpdates();
+    }).catch((error: unknown) => console.error('Service worker registration failed:', error));
+    return () => {
+      disposed = true;
+      window.clearInterval(periodicCheck);
+      navigator.serviceWorker.removeEventListener('message', handleWorkerMessage);
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedWorkout) { setTimerRunning(false); return; }
@@ -410,19 +465,6 @@ export function App() {
 
   function goToday() { setPlannerDate(new Date()); }
 
-  function ThemeLanguageControls() {
-    return <div className="header-controls">
-      <div className="language-control" role="group" aria-label={t('language')}>
-        <button type="button" aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>EN</button>
-        <button type="button" aria-pressed={language === 'ar'} onClick={() => setLanguage('ar')}>عربي</button>
-      </div>
-      <div className="mode-control" role="group" aria-label={t('appearance')}>
-        <button type="button" aria-label={t('light')} aria-pressed={data.theme === 'light'} onClick={() => setTheme('light')}><span className="sun-icon" aria-hidden="true">☼</span><span className="mode-label">{t('light')}</span></button>
-        <button type="button" aria-label={t('dark')} aria-pressed={data.theme === 'dark'} onClick={() => setTheme('dark')}><span className="moon-icon" aria-hidden="true">◐</span><span className="mode-label">{t('dark')}</span></button>
-      </div>
-    </div>;
-  }
-
   function Brand({ compact = false }: { compact?: boolean }) {
     return <div className={`brand-lockup${compact ? ' compact' : ''}`}><img src={logoUrl} alt="" /><span>{t('appName')}</span></div>;
   }
@@ -433,29 +475,8 @@ export function App() {
         {back ? <button className="back-button" type="button" onClick={back} aria-label={t('back')}><Icon name="back" /></button> : Brand({ compact: true })}
         {title && <span className={`header-title${detail ? ' detail-title' : ''}`}>{title}</span>}
       </div>
-      {ThemeLanguageControls()}
+      {screen === 'app' && tab !== 'profile' && <button className="header-profile-button" type="button" aria-label={t('navProfile')} onClick={() => { setTab('profile'); setSelectedWorkoutId(null); }}><Icon name="profile" size={21}/></button>}
     </header>;
-  }
-
-  function PreferenceSelection() {
-    return <div className="onboarding-preferences">
-      <fieldset className="preference-group">
-        <legend>{t('language')}</legend>
-        <div className="choice-grid two-col">
-          {(['en', 'ar'] as Language[]).map((item) => <button className={`choice-card compact-choice${language === item ? ' selected' : ''}`} key={item} type="button" aria-pressed={language === item} onClick={() => setLanguage(item)}>
-            <span className="choice-check"><Icon name="check" size={15}/></span><span>{item === 'en' ? t('english') : t('arabic')}</span>
-          </button>)}
-        </div>
-      </fieldset>
-      <fieldset className="preference-group">
-        <legend>{t('appearance')}</legend>
-        <div className="choice-grid two-col">
-          {(['light', 'dark'] as ThemeMode[]).map((item) => <button className={`choice-card compact-choice${data.theme === item ? ' selected' : ''}`} key={item} type="button" aria-pressed={data.theme === item} onClick={() => setTheme(item)}>
-            <span className="choice-check"><Icon name="check" size={15}/></span><span>{t(item)}</span>
-          </button>)}
-        </div>
-      </fieldset>
-    </div>;
   }
 
   function WelcomeScreen() {
@@ -489,7 +510,6 @@ export function App() {
         {step === 1 && <label className="name-field"><span>{t('nameLabel')}</span><small>{t('nameHint')}</small><input maxLength={40} value={data.preferredName} onChange={(event) => setData((current) => ({ ...current, preferredName: event.target.value }))} autoComplete="given-name" /></label>}
 
         {step === 1 && <>
-          {PreferenceSelection()}
           <fieldset className="preference-group goals-group">
             <legend>{t('goalsQuestion')}</legend><p className="field-hint">{t('goalsHint')}</p>
             <div className="choice-grid">
@@ -589,6 +609,7 @@ export function App() {
         </div>
       </section>
       <section className="garden-card"><span><Icon name="garden" size={26}/></span><div><h2>{t('gardenTitle')}</h2><p>{t('gardenCopy')}</p></div></section>
+      <section className="nutrition-card"><span className="nutrition-icon"><Icon name="nutrition" size={24}/></span><div><p className="eyebrow">{t('comingSoon')}</p><h2>{t('nutritionTitle')}</h2><p>{t('nutritionCopy')}</p></div><span className="nutrition-sparkle" aria-hidden="true">✦</span></section>
       <section className="home-section">
         <div className="section-heading"><h2>{t('upcoming')}</h2><button className="text-button" type="button" onClick={() => setTab('planner')}>{t('openPlanner')}</button></div>
         {nextPlanned ? <div className="upcoming-card"><span className="upcoming-date"><Icon name="calendar" size={18}/>{dateLabel(nextPlanned.date, language)}</span>{WorkoutCard({ id: nextPlanned.workoutId, compact: true })}</div> : <div className="empty-inline"><span><Icon name="planner" size={20}/></span><p>{t('noUpcoming')}</p></div>}
@@ -666,7 +687,7 @@ export function App() {
       <div className="detail-focus"><span className="focus-chip"><span style={{ backgroundColor: goalColors[workout.goal] }}/>{copy.workoutCategories[workout.category]}</span><span className="focus-chip"><span style={{ backgroundColor: 'var(--lilac)' }}/>{workout.equipment.map((item) => copy[item === 'none' ? 'equipmentNone' : item === 'mat' ? 'equipmentMat' : item === 'chair' ? 'equipmentChair' : 'equipmentLightWeights']).join(', ')}</span></div>
       <section className="instructor-card"><span className="instructor-avatar"><Icon name={workout.activity} size={23}/></span><div><small>{t('instructor')}</small>{'instructorUrl' in workout && workout.instructorUrl ? <a href={workout.instructorUrl} target="_blank" rel="noreferrer">{instructor}</a> : <strong>{instructor}</strong>}</div></section>
       {'instructions' in workout && <section className="movement-guide"><h2>{t('movementGuide')}</h2><ol>{workout.instructions[language].map((instruction, index) => <li key={index}>{instruction}</li>)}</ol></section>}
-      {video && <section className="video-section"><div className="video-frame"><iframe src={`https://www.youtube-nocookie.com/embed/${video.id}?rel=0`} title={video.title} loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen /></div><p>{t('youtubeCredit', { creator: video.creator })} · English</p><a className="text-button video-original" href={video.originalUrl} target="_blank" rel="noreferrer">{t('openOriginalVideo')}↗</a><p className="video-note">{t('videoEmbedNote')}</p></section>}
+      {video && <section className="video-section"><div className="video-heading"><div><p className="eyebrow">{t('workoutVideo')}</p><h2>{video.title}</h2></div><span className="video-badge">YouTube</span></div><div className="video-frame"><iframe src={`https://www.youtube.com/embed/${video.id}?rel=0`} title={video.title} loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen /></div><div className="video-attribution"><p>{t('youtubeCredit', { creator: video.creator })} · English</p><a className="video-original" href={video.originalUrl} target="_blank" rel="noopener noreferrer">{t('openOriginalVideo')}<span aria-hidden="true">↗</span></a></div><p className="video-note">{t('videoEmbedNote')}</p></section>}
       <div className="detail-note"><Icon name="wellness" size={18}/><p>{t('workoutNote')}</p></div>
       <section className="timer-card"><div className="section-heading"><div><p className="eyebrow">{t('duration')}</p><h2>{t('intervalCount', { current: Math.min(timerIndex + 1, timerPlan.length), total: timerPlan.length })}</h2></div><strong className="timer-readout" aria-live="polite">{mm}:{ss}</strong></div><p className="timer-current">{currentInterval ? t(currentInterval.name as TranslationKey) : t('startTimer')}</p><p className="timer-guidance">{currentInterval ? safeMovementNotes[currentInterval.name as keyof typeof safeMovementNotes]?.[language] ?? t('safeMovement') : t('safeMovement')}</p><div className="timer-controls"><button className="primary-button" type="button" onClick={() => { if (timerSeconds === 0) { setTimerIndex(0); setTimerSeconds(timerPlan[0]?.seconds ?? 0); } setTimerRunning((running) => !running); }}>{timerRunning ? t('pauseTimer') : timerSeconds > 0 ? t('resumeTimer') : t('startTimer')}</button><button className="secondary-button" type="button" onClick={advanceTimer}>{t('skipInterval')}</button><button className="secondary-button" type="button" onClick={goToRest}>{t('takeRest')}</button></div><div className="timer-options"><button type="button" disabled={!canUseVoice} aria-pressed={voiceEnabled} onClick={() => { if (!canUseVoice) return; setVoiceEnabled((enabled) => !enabled); if (!voiceEnabled && currentInterval) speakInterval(currentInterval.name); if (voiceEnabled) window.speechSynthesis.cancel(); }}>{t('voiceGuidance')}{!canUseVoice ? ` · ${t('voiceUnsupported')}` : ''}</button><button type="button" disabled={!canUseSound} aria-pressed={soundEnabled} onClick={toggleSound}>{t('soundCues')}</button></div></section>
       <p className="offline-note">{t('offlineInstructions')}</p>
@@ -752,6 +773,7 @@ export function App() {
       <section className="profile-section"><h2>{t('yourMovement')}</h2><div className="profile-card preference-summary"><div><span className="summary-label">{t('activitiesQuestion')}</span><div className="focus-chips">{data.preferences.activities.map((activity) => <span className="focus-chip" key={activity}><span style={{ backgroundColor: 'var(--lilac)' }}/>{copy.activityLabels[activity]}</span>)}</div></div><div className="summary-row"><span>{t('yourExperience')}</span><strong>{copy.experienceLabels[data.preferences.experience]}</strong></div><div className="summary-row"><span>{t('daysQuestion')}</span><strong>{t('days', { count: data.preferences.daysPerWeek })}</strong></div></div></section>
       <section className="profile-section reminder-profile"><h2>{t('reminders')}</h2><p>{t('remindersIntro')}</p><label className="reminder-choice"><input type="checkbox" checked={data.reminderSettings.types.includes('movement')} onChange={() => toggleReminderType('movement')} />{t('reminderMovement')}</label><label className="reminder-choice"><input type="checkbox" checked={data.reminderSettings.types.includes('water')} onChange={() => toggleReminderType('water')} />{t('reminderWater')}</label><label className="reminder-time">{t('reminderTime')}<input type="time" value={data.reminderSettings.time} onChange={(event) => setData((current) => ({ ...current, reminderSettings: { ...current.reminderSettings, time: event.target.value } }))} /></label><button className="secondary-button" type="button" onClick={requestReminderPermission}>{t('reminderPermission')}</button><p className="reminder-disclaimer">{t('reminderNotImplemented')}</p></section>
       <section className="profile-section"><button className="secondary-button full-width" type="button" onClick={() => beginOnboarding('profile')}>{t('resetOnboarding')}<Icon name="next" size={18}/></button></section>
+      <section className="profile-section version-card"><div><p className="eyebrow">{t('appVersion')}</p><h2>Fit &amp; Flow <span>v{APP_VERSION}</span></h2></div><p>{t('releaseNotes')}</p><ul><li>{t('releaseNoteVideos')}</li><li>{t('releaseNoteUpdates')}</li><li>{t('releaseNoteNutrition')}</li></ul></section>
       <section className="profile-section about-credit"><h2>{t('about')}</h2><p className="developer-credit" dir="ltr">deveᥣ᥆ρed ᑲy deeᥒᥲ h.</p></section>
     </div>;
   }
@@ -760,6 +782,20 @@ export function App() {
     return <nav className="bottom-nav" aria-label={t('navigation')}>
       {tabs.map((item) => <button key={item.id} className={`nav-item${tab === item.id && !selectedWorkoutId ? ' active' : ''}`} type="button" aria-current={tab === item.id && !selectedWorkoutId ? 'page' : undefined} onClick={() => { setTab(item.id); setSelectedWorkoutId(null); }}><span className="nav-icon"><Icon name={item.icon} size={21}/></span><span>{t(item.label)}</span></button>)}
     </nav>;
+  }
+
+  function applyAvailableUpdate() {
+    if (!availableUpdate) return;
+    reloadAfterUpdate.current = true;
+    availableUpdate.registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+    setAvailableUpdate(null);
+  }
+
+  function deferAvailableUpdate() {
+    if (availableUpdate) {
+      try { localStorage.setItem('fitflow-update-deferred-version', availableUpdate.version); } catch { /* The notice can still be dismissed for this visit. */ }
+    }
+    setAvailableUpdate(null);
   }
 
   const appTitle = selectedWorkout ? t('workoutDetail') : t(tabs.find((item) => item.id === tab)?.label ?? 'navHome');
@@ -776,6 +812,7 @@ export function App() {
         {BottomNavigation()}
       </div>}
     </div>
+    {availableUpdate && <div className="update-overlay"><section className="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title"><span className="update-sparkle" aria-hidden="true">✦</span><p className="eyebrow">{t('updateAvailable')}</p><h2 id="update-title">{t('updateTitle')}</h2><p className="update-copy">{t('updateCopy')}</p><span className="update-version">{t('newVersion')} v{availableUpdate.version}</span><div className="update-actions"><button className="secondary-button" type="button" onClick={deferAvailableUpdate}>{t('maybeLater')}</button><button className="primary-button" type="button" onClick={applyAvailableUpdate}>{t('updateNow')}</button></div></section></div>}
     <div className="toast" aria-live="polite" aria-atomic="true" data-visible={Boolean(notice)}>{notice}</div>
   </div>;
 }

@@ -1,6 +1,6 @@
 # Fit & Flow PWA
 
-Fit & Flow is a responsive React + TypeScript Progressive Web App built with Vite. The current foundation and Phase 3 workout system keep preferences, plans, progress and custom workouts on the device in browser local storage.
+Fit & Flow is a responsive React + TypeScript Progressive Web App built with Vite. The public beta is hosted on GitHub Pages at <https://deena88776655-beep.github.io/FitAndFlow-PWA/>.
 
 ## Run locally
 
@@ -9,32 +9,28 @@ npm ci
 npm run dev -- --host 0.0.0.0
 ```
 
-Use the LAN address printed by Vite on an iPhone connected to the same Wi-Fi. If the phone cannot connect, check for a guest network, VPN, router client isolation and a Windows Firewall prompt for Node on the Private network. Keep the firewall enabled; do not add a broad inbound rule.
+## Current release: 1.1.0
 
-## iPhone installation
+- Every built-in workout has a creator-attributed YouTube video, a responsive player and a direct link to the original. YouTube may restrict individual embeds; its videos need internet and are not available offline.
+- Workout artwork and detail layouts have been refreshed, with extra spacing for iPhone safe areas.
+- Language and Light/Dark appearance controls are in Profile settings.
+- A Food & Nutrition preview card introduces future meal journaling and recipe ideas.
+- Versioned service-worker updates wait for the user. “Update now” activates and reloads; “Maybe later” dismisses that release notice. Local wellness, plan, workout, language and theme records stay in local storage under the existing key.
+- Profile shows the current version and a short changelog.
 
-After the site is deployed over HTTPS, open it in Safari, use Share, then Add to Home Screen. The web manifest requests standalone display and supplies app icons. iOS controls installation. The local LAN HTTP preview is not a complete test of service workers or installation.
+## On-device storage and safety
 
-## Features in this phase
-
-- First-run onboarding asks for a preferred name, language, Light/Dark mode, goals, movement preferences and experience. Reminder choices are optional and can be skipped.
-- Profile edits the saved name and can restart onboarding without clearing wellness, plan or workout history.
-- Home uses local-time personalized greetings, mixed pastel wellness cards, manual steps, water logging with units and undo, and a clearly marked future garden area.
-- Explore has eight movement categories, search, duration/experience/equipment/language filters, saved workouts, custom workout creation and detail pages.
-- Built-in sessions include bilingual original movement notes, timer controls and optional browser voice/sound cues. A couple of sessions link to the creators' original YouTube videos and embed them when the creator permits it.
-- The planner, progress history and Profile remain available through a touch-friendly bottom navigation.
-- Arabic uses conversational Saudi phrasing and right-to-left layout. The exact approved developer credit appears on Welcome and Profile/About.
-- Workout records and preferences stay in browser local storage; there is no account or backend.
+Profile preferences, step and water entries, plans, workout completion history, favorites and custom workouts are stored locally in the browser. The update worker only manages cache names prefixed `fit-flow-shell-`; it does not clear local storage or other origin caches. There is no account or backend.
 
 ## Limitations
 
-YouTube embeds require an internet connection, can be restricted by the creator or YouTube, and are not cached for offline playback. Only the original Fit & Flow text instructions are available offline after the site shell has been cached.
+YouTube controls playback and each creator can disable embedding. The app always offers a link to the original video. No YouTube video is downloaded or cached. Written Fit & Flow movement notes can be cached for offline access.
 
-A regular PWA cannot access HealthKit directly, provide an Apple Watch companion, native widgets, Siri/App Intents, or guaranteed background workout tracking. A future user-triggered Apple Shortcut may read Health totals with permission and pass a summary to the web app, but no Shortcut or Health import is implemented. Manual step entry is available. iPhone Web Push requires a Home Screen installation, HTTPS, permission and push infrastructure; scheduled reminders are not implemented. Browser voice and audio support varies by device.
+A PWA cannot directly access HealthKit, Apple Watch data, native widgets, Siri/App Intents, or guaranteed background tracking. An optional user-triggered Apple Shortcut could be considered separately. iPhone Web Push needs a Home Screen installation, HTTPS, permission and push infrastructure; scheduled reminders are not implemented.
 
-## GitHub Pages preparation
+## Deploy
 
-The public beta repository is `https://github.com/deena88776655-beep/FitAndFlow-PWA`. The Vite build uses relative asset URLs, and the workflow at `.github/workflows/deploy.yml` publishes the `dist/` folder on every push to `main`. The manifest and service worker use relative paths for repository subpaths. In GitHub repository Settings, set Pages to build and deploy with GitHub Actions; GitHub Pages on GitHub Free requires a public repository.
+`.github/workflows/deploy.yml` builds and publishes `dist/` to GitHub Pages on each push to `main`. Keep `base: './'` in Vite for repository-subpath assets. Do not commit local backups, browser data or secrets.
 
 ## Build
 
