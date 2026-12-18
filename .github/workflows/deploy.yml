@@ -17,6 +17,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      VITE_PUBLIC_REGISTRATION_ENABLED: 'false'
+      VITE_PASSWORD_RESET_ENABLED: 'false'
+      VITE_ACCOUNT_DELETION_ENABLED: 'false'
+      VITE_FEEDBACK_ENABLED: 'false'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,6 +31,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify public client configuration
+        run: |
+          test -n "$VITE_SUPABASE_URL" || { echo "Missing repository variable VITE_SUPABASE_URL"; exit 1; }
+          case "$VITE_SUPABASE_PUBLISHABLE_KEY" in sb_publishable_*) ;; *) echo "Missing or invalid VITE_SUPABASE_PUBLISHABLE_KEY"; exit 1 ;; esac
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

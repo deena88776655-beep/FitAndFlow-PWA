@@ -9,18 +9,22 @@ npm ci
 npm run dev -- --host 0.0.0.0
 ```
 
-## Current release: 1.1.0
+## Current public release: 1.2.0 beta
 
-- Every built-in workout has a creator-attributed YouTube video, a responsive player and a direct link to the original. YouTube may restrict individual embeds; its videos need internet and are not available offline.
-- Workout artwork and detail layouts have been refreshed, with extra spacing for iPhone safe areas.
-- Language and Light/Dark appearance controls are in Profile settings.
-- A Food & Nutrition preview card introduces future meal journaling and recipe ideas.
-- Versioned service-worker updates wait for the user. “Update now” activates and reloads; “Maybe later” dismisses that release notice. Local wellness, plan, workout, language and theme records stay in local storage under the existing key.
-- Profile shows the current version and a short changelog.
+- Refreshed the home dashboard and Profile for iPhone, while keeping local activity and wellness records intact.
+- Added the private admin dashboard. Supabase checks administrator permissions server-side for protected information and actions.
+- Versioned service-worker updates wait for the user. “Update now” activates and reloads; “Maybe later” dismisses that release notice.
+- Profile shows this release and its changelog.
+
+## Account foundation in local development
+
+Existing Supabase accounts can sign in to the beta; public registration and password recovery stay disabled. Copy `.env.example` to `.env.local` for local testing; the file is ignored by Git. Only the Supabase URL and publishable key belong in browser configuration. Never add a secret/service-role key to a `VITE_` variable or the frontend. Account deletion and feedback submissions remain disabled pending separate testing. Private wellness and workout records stay local and are not uploaded.
+
+Feedback and account deletion code remain off. Registration and deletion flags are set to `false` in the production build; feedback submissions stay disabled until the Edge Function and its security checks are completed. The dashboard never reads local health records.
 
 ## On-device storage and safety
 
-Profile preferences, step and water entries, plans, workout completion history, favorites and custom workouts are stored locally in the browser. The update worker only manages cache names prefixed `fit-flow-shell-`; it does not clear local storage or other origin caches. There is no account or backend.
+Profile preferences, step and water entries, plans, workout completion history, favorites and custom workouts are stored locally in the browser. The update worker only manages cache names prefixed `fit-flow-shell-`; it does not clear local storage or other origin caches. Account sign-in does not sync local records.
 
 ## Limitations
 

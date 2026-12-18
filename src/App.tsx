@@ -4,9 +4,15 @@ import { activityIds, equipmentIds, experienceIds, goalIds, safeMovementNotes, w
 import { makeInitialState, saveAppState } from './lib/persistence';
 import { palettes } from './theme/themes';
 import type { ActivityId, AppTab, CompletedSession, CustomWorkout, EquipmentId, GoalId, MovementPreferences, PersistedAppState, ThemeMode, WorkoutCategory, WorkoutId } from './types';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
+import { AuthScreen, passwordResetEnabled, publicRegistrationEnabled, type AuthMode } from './components/AuthScreen';
+import { AdminDashboard } from './components/AdminDashboard';
+import { HelpImprove } from './components/HelpImprove';
+import type { User } from '@supabase/supabase-js';
 
 const logoUrl = `${import.meta.env.BASE_URL}assets/fit-flow-ribbon.png`;
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
+const accountDeletionReady = import.meta.env.VITE_ACCOUNT_DELETION_ENABLED === 'true';
 const goalColors: Record<GoalId, string> = { strength: 'var(--primary)', flexibility: 'var(--lilac)', energy: 'var(--mint)', wellness: 'var(--blush)' };
 
 type IconName = 'home' | 'explore' | 'planner' | 'progress' | 'profile' | 'back' | 'next' | 'check' | 'strength' | 'flexibility' | 'energy' | 'wellness' | 'pilates' | 'yoga' | 'walking' | 'mobility' | 'dance' | 'relaxation' | 'clock' | 'plus' | 'minus' | 'close' | 'calendar' | 'steps' | 'water' | 'mood' | 'sleep' | 'garden' | 'nutrition';
@@ -137,6 +143,12 @@ export function App() {
   const audioContextRef = useRef<AudioContext | null>(null);
   const [notice, setNotice] = useState('');
   const [availableUpdate, setAvailableUpdate] = useState<{ registration: ServiceWorkerRegistration; version: string } | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authMode, setAuthMode] = useState<AuthMode | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [accountDisplayName, setAccountDisplayName] = useState('');
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const reloadAfterUpdate = useRef(false);
   const [stepInput, setStepInput] = useState('');
   const [waterInput, setWaterInput] = useState(() => makeInitialState().waterUnit === 'cup' ? '1' : '250');
@@ -168,6 +180,40 @@ export function App() {
   }
 
   useEffect(() => { saveAppState(data); }, [data]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data: sessionData }) => {
+      if (active) { setAuthUser(sessionData.session?.user ?? null); setAuthReady(true); }
+    }).catch(() => { if (active) setAuthReady(true); });
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      setAuthUser(session?.user ?? null);
+      setAuthReady(true);
+      if (!session?.user) setAdminOpen(false);
+      if (event === 'PASSWORD_RECOVERY' && passwordResetEnabled) setAuthMode('recovery');
+    });
+    return () => { active = false; listener.subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!authUser || !supabase) { setAccountDisplayName(''); return; }
+    const client = supabase;
+    let active = true;
+    void client.from('profiles').select('display_name').maybeSingle().then(async ({ data: profile, error }) => {
+      if (!active) return;
+      if (error) { setNotice(language === 'ar' ? 'تعذر تحميل اسم الحساب. جرّب بعدين.' : 'Could not load your account name. Please try again later.'); return; }
+      let name = profile?.display_name ?? '';
+      const signupName = typeof authUser.user_metadata?.display_name === 'string' ? authUser.user_metadata.display_name.trim().slice(0, 40) : '';
+      if (!name && signupName) {
+        const { error: updateError } = await client.from('profiles').update({ display_name: signupName });
+        if (!updateError) name = signupName;
+      }
+      setAccountDisplayName(name);
+      if (name && !data.preferredName) setData((current) => current.preferredName ? current : ({ ...current, preferredName: name }));
+    });
+    return () => { active = false; };
+  }, [authUser?.id]);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
@@ -401,6 +447,46 @@ export function App() {
     setNotice(t('nameSaved'));
   }
 
+  async function saveAccountName() {
+    if (!supabase || !authUser) return;
+    const clean = accountDisplayName.trim().slice(0, 40);
+    if (!clean) { setNotice(language === 'ar' ? 'اكتب اسم من حرف إلى ٤٠ حرف.' : 'Enter a name between 1 and 40 characters.'); return; }
+    setAccountBusy(true);
+    const { data: savedProfile, error } = await supabase.from('profiles').update({ display_name: clean }).select('display_name').maybeSingle();
+    setAccountBusy(false);
+    if (error || !savedProfile) { setNotice(language === 'ar' ? 'ما لقينا ملف الحساب عشان نحفظ الاسم. حدّث إعدادات الحساب وجرّب مرة ثانية.' : 'Could not find your account profile to save this name. Refresh the account setup and try again.'); return; }
+    setAccountDisplayName(clean);
+    setData((current) => ({ ...current, preferredName: clean }));
+    setNotice(language === 'ar' ? 'حفظنا اسم حسابك.' : 'Account name saved.');
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) setNotice(language === 'ar' ? 'ما قدرنا نسجّل خروجك. جرّب مرة ثانية.' : 'Could not sign out. Please try again.');
+    else { setAuthUser(null); setAdminOpen(false); setNotice(language === 'ar' ? 'سجّلت خروجك، وسجلاتك على الجهاز.' : 'Signed out. Your local records are still on this device.'); }
+  }
+
+  async function deleteAccount() {
+    if (!supabase || !authUser || !accountDeletionReady) return;
+    const confirmed = window.confirm(language === 'ar'
+      ? 'بنحذف حسابك وبريدك من خدمة الحسابات. سجلاتك الصحية والتمارين المحفوظة على هالجهاز ما راح تنحذف. متأكد؟'
+      : 'This deletes your account and email from the account service. Health and workout records saved on this device will remain. Continue?');
+    if (!confirmed) return;
+    setAccountBusy(true);
+    const { error } = await supabase.functions.invoke('delete-account', { body: {} });
+    if (error) {
+      setAccountBusy(false);
+      setNotice(language === 'ar' ? 'حذف الحساب يحتاج إعداد آمن من جهة الخادم قبل تفعيله.' : 'Account deletion needs a secure server setup before it can be used.');
+      return;
+    }
+    await supabase.auth.signOut({ scope: 'local' });
+    setAuthUser(null);
+    setAdminOpen(false);
+    setAccountBusy(false);
+    setNotice(language === 'ar' ? 'انحذف حسابك. سجلات جهازك بقيت مثل ما هي.' : 'Your account was deleted. Device records remain unchanged.');
+  }
+
   function saveSteps() {
     const amount = Math.max(0, Math.floor(Number(stepInput)));
     if (!Number.isFinite(amount)) return;
@@ -489,6 +575,7 @@ export function App() {
           <h2 id="welcome-title">{t('welcomeTitle')}</h2>
           <p className="welcome-copy">{t('welcomeCopy')}</p>
           <button className="primary-button" type="button" onClick={() => beginOnboarding()}>{t('getStarted')}<Icon name={language === 'ar' ? 'back' : 'next'} size={19}/></button>
+          <div className="welcome-account-actions">{publicRegistrationEnabled && <><button type="button" onClick={() => setAuthMode('signup')}>{language === 'ar' ? 'سوّ حساب' : 'Create an account'}</button><span aria-hidden="true">·</span></>}<button type="button" onClick={() => setAuthMode('login')}>{language === 'ar' ? 'دخول' : 'Sign in'}</button></div>
           <p className="install-hint">{t('installHint')}</p>
         </article>
       </section>
@@ -767,6 +854,12 @@ export function App() {
     return <div className="page-content profile-page">
       <section className="page-intro"><p className="eyebrow">{t('navProfile')}</p><h1>{t('profileTitle')}</h1><p>{t('profileCopy')}</p></section>
       <section className="profile-card profile-identity"><span className="profile-avatar"><img src={logoUrl} alt=""/></span><div><strong>{t('appName')}</strong><span>{t('savedLocally')}</span></div></section>
+      <section className="profile-section account-profile-section">
+        <div className="section-heading"><h2>{language === 'ar' ? 'حسابك' : 'Your account'}</h2><span className={`account-status ${authUser ? 'connected' : ''}`}>{!authReady ? (language === 'ar' ? 'لحظة...' : 'Checking…') : authUser ? (language === 'ar' ? 'متصل' : 'Connected') : (language === 'ar' ? 'ضيف' : 'Guest')}</span></div>
+        {!authUser ? <><p>{language === 'ar' ? 'الحساب اختياري. بيانات نشاطك وصحتك تبقى محفوظة على جهازك.' : 'An account is optional. Your wellness and activity records stay on this device.'}</p><div className="account-profile-actions">{publicRegistrationEnabled && <button className="primary-button" type="button" disabled={!authReady} onClick={() => setAuthMode('signup')}>{language === 'ar' ? 'إنشاء حساب' : 'Create account'}</button>}<button className="secondary-button" type="button" disabled={!authReady} onClick={() => setAuthMode('login')}>{language === 'ar' ? 'تسجيل الدخول' : 'Sign in'}</button></div></> : <><p className="account-email">{authUser.email}</p><label className="account-name-field">{language === 'ar' ? 'الاسم اللي تحب نستخدمه' : 'Display name or nickname'}<input value={accountDisplayName} maxLength={40} onChange={(event) => setAccountDisplayName(event.target.value)} /></label><small className="account-name-sharing-note">{language === 'ar' ? 'الاسم اللي تحفظه هنا هو اللي يطلع في قائمة الإدارة.' : 'Only the account name you save here appears in the admin names list.'}</small>{data.preferredName.trim() && data.preferredName.trim() !== accountDisplayName.trim() && <button className="text-button use-local-name" type="button" disabled={accountBusy} onClick={() => setAccountDisplayName(data.preferredName.trim().slice(0, 40))}>{language === 'ar' ? 'استخدم الاسم المحفوظ على هالجهاز' : 'Use the name saved on this device'}</button>}<button className="secondary-button" type="button" disabled={accountBusy} onClick={saveAccountName}>{language === 'ar' ? 'احفظ اسم الحساب' : 'Save account name'}</button>{passwordResetEnabled && <button className="text-button account-action" type="button" disabled={accountBusy} onClick={() => { setAuthMode('forgot'); }}>{language === 'ar' ? 'غيّر كلمة المرور' : 'Reset password'}</button>}<button className="text-button account-action" type="button" disabled={accountBusy} onClick={() => void signOut()}>{language === 'ar' ? 'تسجيل الخروج' : 'Sign out'}</button><button className="text-button account-action danger-text" type="button" disabled={accountBusy || !accountDeletionReady} onClick={() => void deleteAccount()}>{language === 'ar' ? 'حذف الحساب' : 'Delete account'}</button>{!accountDeletionReady && <p className="account-delete-note">{language === 'ar' ? 'حذف الحساب بيتفعّل بعد اختبار إعداد الخادم الآمن.' : 'Account deletion will be enabled after the secure server function is tested.'}</p>}<button className="secondary-button admin-open-button" type="button" disabled={accountBusy} onClick={() => setAdminOpen(true)}>{language === 'ar' ? 'لوحة الإدارة' : 'Admin dashboard'}</button></>}
+        <p className="account-privacy-inline">{language === 'ar' ? 'نحفظ بريدك للدخول والتأكيد واستعادة كلمة المرور، واسمك الاختياري ببروفايلك وبيانات الحساب. وتمرّ على Supabase بيانات تقنية عن الدخول والجلسة. سجلات الصحة والعافية والأكل والتمارين خاصة ومحفوظة محليًا على هالجهاز.' : 'We store your email for sign-in, verification and password recovery, plus your optional display name in your profile and Auth metadata. Supabase also processes technical sign-in and session data. Health, wellness, food and workout records remain private and stored locally on this device.'}</p>
+      </section>
+      <HelpImprove language={language} initialName={accountDisplayName || data.preferredName} />
       <section className="profile-section settings-section"><h2>{t('appearance')}</h2><div className="settings-row"><span>{t('language')}</span><div className="language-control" role="group" aria-label={t('language')}><button type="button" aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>EN</button><button type="button" aria-pressed={language === 'ar'} onClick={() => setLanguage('ar')}>عربي</button></div></div><div className="settings-row"><span>{t('appearance')}</span><div className="mode-control" role="group" aria-label={t('appearance')}><button type="button" aria-pressed={data.theme === 'light'} onClick={() => setTheme('light')}><span className="sun-icon" aria-hidden="true">☼</span><span className="mode-label">{t('light')}</span></button><button type="button" aria-pressed={data.theme === 'dark'} onClick={() => setTheme('dark')}><span className="moon-icon" aria-hidden="true">◐</span><span className="mode-label">{t('dark')}</span></button></div></div></section>
       <section className="profile-section"><div className="section-heading"><h2>{t('yourFocus')}</h2><button className="text-button" type="button" onClick={() => beginOnboarding('profile')}>{t('editPreferences')}</button></div><div className="focus-chips">{data.preferences.goals.map((goal) => <span className="focus-chip" key={goal}><span style={{ backgroundColor: goalColors[goal] }}/>{t(goal)}</span>)}</div></section>
       <section className="profile-section"><label className="name-field profile-name-field"><span>{t('nameLabel')}</span><input maxLength={40} value={data.preferredName} onChange={(event) => setData((current) => ({ ...current, preferredName: event.target.value }))} /><button className="secondary-button" type="button" onClick={() => savePreferredName(data.preferredName)}>{t('saveName')}</button></label></section>
@@ -805,14 +898,15 @@ export function App() {
       {screen === 'welcome' && WelcomeScreen()}
       {screen === 'onboarding' && OnboardingScreen()}
       {screen === 'app' && <div className="main-app">
-        {Header({ title: appTitle, back: selectedWorkoutId ? () => setSelectedWorkoutId(null) : undefined, detail: Boolean(selectedWorkoutId) })}
-        <main className="app-main" key={`${tab}-${selectedWorkoutId ?? ''}`}>
-          {selectedWorkoutId && selectedWorkout ? WorkoutDetail({ id: selectedWorkoutId }) : tab === 'home' ? HomeScreen() : tab === 'explore' ? ExploreScreen() : tab === 'planner' ? PlannerScreen() : tab === 'progress' ? ProgressScreen() : ProfileScreen()}
+        {!adminOpen && Header({ title: appTitle, back: selectedWorkoutId ? () => setSelectedWorkoutId(null) : undefined, detail: Boolean(selectedWorkoutId) })}
+        <main className={`app-main${adminOpen ? ' admin-app-main' : ''}`} key={adminOpen ? 'admin' : `${tab}-${selectedWorkoutId ?? ''}`}>
+          {adminOpen ? <AdminDashboard db={supabase} language={language} version={APP_VERSION} onBack={() => setAdminOpen(false)} /> : selectedWorkoutId && selectedWorkout ? WorkoutDetail({ id: selectedWorkoutId }) : tab === 'home' ? HomeScreen() : tab === 'explore' ? ExploreScreen() : tab === 'planner' ? PlannerScreen() : tab === 'progress' ? ProgressScreen() : ProfileScreen()}
         </main>
-        {BottomNavigation()}
+        {!adminOpen && BottomNavigation()}
       </div>}
     </div>
     {availableUpdate && <div className="update-overlay"><section className="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title"><span className="update-sparkle" aria-hidden="true">✦</span><p className="eyebrow">{t('updateAvailable')}</p><h2 id="update-title">{t('updateTitle')}</h2><p className="update-copy">{t('updateCopy')}</p><span className="update-version">{t('newVersion')} v{availableUpdate.version}</span><div className="update-actions"><button className="secondary-button" type="button" onClick={deferAvailableUpdate}>{t('maybeLater')}</button><button className="primary-button" type="button" onClick={applyAvailableUpdate}>{t('updateNow')}</button></div></section></div>}
+    {authMode && <AuthScreen language={language} initialMode={authMode} onClose={() => setAuthMode(null)} onSuccess={() => { setAuthMode(null); setNotice(language === 'ar' ? 'يا هلا! سجّلت دخولك.' : 'You’re signed in. Welcome!'); }} />}
     <div className="toast" aria-live="polite" aria-atomic="true" data-visible={Boolean(notice)}>{notice}</div>
   </div>;
 }

@@ -1,4 +1,4 @@
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const CACHE_NAME = `fit-flow-shell-${APP_VERSION}`;
 const APP_SHELL = ['./', './manifest.webmanifest', './assets/fit-flow-ribbon.png', './assets/fit-flow-192.png', './assets/fit-flow-512.png', './assets/apple-touch-icon.png'];
 

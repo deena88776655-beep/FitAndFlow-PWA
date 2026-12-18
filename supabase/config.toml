@@ -1,0 +1,7 @@
+[functions.delete-account]
+verify_jwt = true
+
+# Guest feedback is intentionally callable without an account. The function
+# performs its own strict input/rate checks and uses server-only secrets.
+[functions.submit-feedback]
+verify_jwt = false
